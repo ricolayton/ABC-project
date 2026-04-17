@@ -1,0 +1,301 @@
+---
+title: "Random Forests"
+author: Bernhard Spangl, Johannes Tintner-Olifiers, Patrick Layton
+date : "10-07-2024"
+format:
+ html: default
+ docx: default
+ pdf: default
+engine: knitr
+execute: 
+  echo: false
+  warning: false
+---
+
+```{r, echo=FALSE}
+load("C:/Users/layton/Desktop/Leather_Calibration_CSV_Files/dataLeath_MID_Klos_2024-09-17.RData")
+load("dataLeath_Mid_Valid_2024-10-07.Rdata")
+
+PredictionOnly <- FALSE
+
+if (PredictionOnly) {
+load("rfLeath_MID_2024-09-06.RData")
+}
+
+##  random forests (2017-07-12):
+
+library(MASS)
+library(randomForest)
+
+setwd("C:/Users/layton/Desktop/Leather_Calibration_CSV_Files")
+source("rfNlsPA.R")
+source("rfCalibrPA.R")
+source("rfCvPA.R")
+source("rfCIsPA.R")
+```
+
+%% -----------------------------------------------------------------------
+
+#Originalspektrum
+
+Die diversen Gruppierungsvariablen wurden {\em nicht\/} zur Sch\"atzung des Modells verwendet.
+
+```{r}
+rows_to_exclude <- c(13, 43, 50, 76, 104, 149)
+
+dparMid_subset <- dparMid[-rows_to_exclude, ]
+if (!PredictionOnly) {
+set.seed(111)
+system.time(dparMid.rf <- randomForest(year ~ . - Group.1,
+                                   data=dparMid_subset, importance=TRUE))
+}
+dparMid.rf
+```
+
+```{r, fig=TRUE}
+plot(dparMid.rf)
+``` 
+
+```{r, fig.width=6, fig.height= 8}
+varImpPlot(dparMid.rf)
+```
+
+#Prediction and calibration
+
+## Calibration
+
+```{r, echo=FALSE}
+dparMidRf.cal <- Calibr(dparMid.rf, dparMid_subset, a=2017)
+
+dparMidRf.ci <- ConfInt(modCal=dparMidRf.cal,
+                        year=dparMid_subset$year,
+                        yearNew=1000:2020,
+                        a=2017)
+``` 
+
+```{r}
+dparMidRf.cal$nls.start
+summary(dparMidRf.cal$nls.grid)
+summary(dparMidRf.cal$nls)
+``` 
+
+```{r, fig=TRUE, height=10}
+plot(dparMid_subset$year, dparMidRf.cal$predict, 
+     ylab="Year (predicted)",
+     xlab="Year (true)", 
+     #pch=as.numeric(dparMid$preservation), col=as.numeric(dparMid$origin)
+     ) 
+matlines(1000:2020, dparMidRf.ci$ci, col=1, lty=c(1, 2, 2, 3, 3))
+## legend("bottomright", legend=levels(dparMid$preservation), 
+##        pch=1:4, inset=0.05)
+## legend("topleft", legend=levels(dparMid$origin), 
+##        fill=palette()[1:4], inset=0.05)
+``` 
+
+```{r, fig=TRUE, height=10}
+plot(dparMid_subset$year, dparMidRf.cal$calibrate, 
+     ylab="Year (predicted)",
+     xlab="Year (true)", 
+     #pch=as.numeric(dparMid$preservation), col=as.numeric(dparMid$origin)
+     ) 
+matlines(1000:2020, dparMidRf.ci$ci.cal, col=1, lty=c(1, 2, 2, 3, 3))
+## legend("bottomright", legend=levels(dparMid$preservation), 
+##        pch=1:4, inset=0.05)
+## legend("topleft", legend=levels(dparMid$origin), 
+##        fill=palette()[1:4], inset=0.05)
+``` 
+
+#10-fold cross-validation
+
+```{r, echo=FALSE, warning=FALSE, error= FALSE}
+if (!PredictionOnly) {
+set.seed(1975)
+dparMidRf.cv <- CvFun(data=dparMid_subset[, -1], j=10, method="rf", a=2017)
+}
+``` 
+
+```{r}
+cat(  "RMSE out-of-bag prediction", sqrt(mean(dparMidRf.cv$cv.err.oob)), "\n")
+cat(  "RMSE prediction", sqrt(mean(dparMidRf.cv$cv.err.pred)), "\n")    
+cat(  "RMSE calibration", sqrt(mean(dparMidRf.cv$cv.err.cali)), "\n")    
+cat(  "RMSE calibration na.omit", sqrt(mean(na.omit(dparMidRf.cv$cv.err.cali))), "\n") 
+``` 
+
+```{r, echo=FALSE}
+dparMidRf.cv.cal <- Calibr2(true = dparMid_subset$year[dparMidRf.cv$CVsample],
+                             pred = unlist(dparMidRf.cv$cv.pred), 
+                             a=2017)
+
+dparMidRf.cv.ci <- ConfInt(modCal=dparMidRf.cv.cal,
+                            year=dparMid_subset$year,
+                            yearNew=1000:2020,
+                            a=2017)
+``` 
+
+```{r, fig=TRUE, height=10}
+plot(dparMid_subset$year[dparMidRf.cv$CVsample], unlist(dparMidRf.cv$cv.pred), 
+     ylab="Year (predition on test sets)",
+     xlab="Year (true)", 
+     #pch=as.numeric(dparMid$preservation), col=as.numeric(dparMid$origin)
+     ) 
+matlines(1000:2020, dparMidRf.cv.ci$ci, col=1, lty=c(1, 2, 2, 3, 3))
+## legend("bottomright", legend=levels(dparMid$preservation), 
+##        pch=1:4, inset=0.05)
+## legend("topleft", legend=levels(dparMid$origin), 
+##        fill=palette()[1:4], inset=0.05)
+``` 
+
+```{r}
+sqrt(mean((dparMid_subset$year[dparMidRf.cv$CVsample] -
+           unlist(dparMidRf.cv$cv.pred))^2))
+``` 
+
+%% -----------------------------------------------------------------------
+
+#Differentialspektrum
+
+Die diversen Gruppierungsvariablen wurden {\em nicht\/} zur Sch\"atzung des Modells verwendet.
+
+```{r}
+dparMidDeriv_subset <- dparMidDeriv[-rows_to_exclude, ]
+if (!PredictionOnly) {
+set.seed(111)
+system.time(dparMidDeriv.rf <- randomForest(year ~ . - Group.1,
+                                   data=dparMidDeriv_subset, importance=TRUE))
+}
+dparMidDeriv.rf
+```
+
+```{r, fig=TRUE}
+plot(dparMidDeriv.rf)
+```
+
+```{r, fig=TRUE}
+varImpPlot(dparMidDeriv.rf)
+```
+
+#Prediction and calibration
+
+## Calibration
+
+```{r, echo=FALSE}
+dparMidDerivRf.cal <- Calibr(dparMidDeriv.rf, dparMidDeriv_subset, a=2017)
+
+dparMidDerivRf.ci <- ConfInt(modCal=dparMidDerivRf.cal,
+                        year=dparMidDeriv_subset$year,
+                        yearNew=1000:2020,
+                        a=2017)
+```
+
+```{r}
+dparMidDerivRf.cal$nls.start
+summary(dparMidDerivRf.cal$nls.grid)
+summary(dparMidDerivRf.cal$nls)
+``` 
+
+```{r, fig=TRUE, height=10}
+plot(dparMidDeriv_subset$year, dparMidDerivRf.cal$predict, 
+     ylab="Year (predicted)",
+     xlab="Year (true)", 
+     #pch=as.numeric(dparMidDeriv$preservation), col=as.numeric(dparMidDeriv$origin)
+     ) 
+matlines(1000:2020, dparMidDerivRf.ci$ci, col=1, lty=c(1, 2, 2, 3, 3))
+## legend("bottomright", legend=levels(dparMidDeriv$preservation), 
+##        pch=1:4, inset=0.05)
+## legend("topleft", legend=levels(dparMidDeriv$origin), 
+##        fill=palette()[1:4], inset=0.05)
+``` 
+
+```{r, fig=TRUE, height=10}
+plot(dparMidDeriv_subset$year, dparMidDerivRf.cal$calibrate, 
+     ylab="Year (calibrated)",
+     xlab="Year (true)", 
+     #pch=as.numeric(dparMidDeriv$preservation), col=as.numeric(dparMidDeriv$origin)
+     ) 
+matlines(1000:2020, dparMidDerivRf.ci$ci.cal, col=1, lty=c(1, 2, 2, 3, 3))
+## legend("bottomright", legend=levels(dparMidDeriv$preservation), 
+##        pch=1:4, inset=0.05)
+## legend("topleft", legend=levels(dparMidDeriv$origin), 
+##        fill=palette()[1:4], inset=0.05)
+``` 
+
+#10-fold cross-validation
+
+```{r, echo=FALSE, error= FALSE, warning= FALSE}
+if (!PredictionOnly) {
+set.seed(1975)
+dparMidDerivRf.cv <- CvFun(data=dparMidDeriv_subset[, -1], j=10, method="rf", a=2017)
+}
+``` 
+
+```{r}
+cat(  "RMSE out-of-bag prediction", sqrt(mean(dparMidDerivRf.cv$cv.err.oob)), "\n")
+cat(  "RMSE prediction", sqrt(mean(dparMidDerivRf.cv$cv.err.pred)), "\n")    
+cat(  "RMSE calibration", sqrt(mean(dparMidDerivRf.cv$cv.err.cali)), "\n")    
+cat(  "RMSE calibration na.omit", sqrt(mean(na.omit(dparMidDerivRf.cv$cv.err.cali))), "\n")
+``` 
+
+```{r, echo=FALSE}
+dparMidDerivRf.cv.cal <- Calibr2(true = dparMid_subset$year[dparMidDerivRf.cv$CVsample],
+                             pred = unlist(dparMidDerivRf.cv$cv.pred), 
+                             a=2017)
+
+dparMidDerivRf.cv.ci <- ConfInt(modCal=dparMidDerivRf.cv.cal,
+                            year=dparMid_subset$year,
+                            yearNew=1000:2020,
+                            a=2017)
+``` 
+
+```{r, fig=TRUE, height=10}
+plot(dparMid_subset$year[dparMidDerivRf.cv$CVsample], unlist(dparMidDerivRf.cv$cv.pred), 
+     ylab="Year (predition on test sets)",
+     xlab="Year (true)", 
+     #pch=as.numeric(dparMid$preservation), col=as.numeric(dparMid$origin)
+     ) 
+matlines(1000:2020, dparMidDerivRf.cv.ci$ci, col=1, lty=c(1, 2, 2, 3, 3))
+## legend("bottomright", legend=levels(dparMid$preservation), 
+##        pch=1:4, inset=0.05)
+## legend("topleft", legend=levels(dparMid$origin), 
+##        fill=palette()[1:4], inset=0.05)
+``` 
+
+```{r}
+sqrt(mean((dparMid_subset$year[dparMidDerivRf.cv$CVsample] -
+           unlist(dparMidDerivRf.cv$cv.pred))^2))
+``` 
+
+##Klos Valid Test
+
+This RMSE is from the KLOS Valid data set test.
+```{r}
+
+dataset_L<-dparMid_Valid
+predict(dparMid.rf, newdata=dataset_L)
+
+year_hat <- predict(dparMid.rf, newdata=dataset_L)
+year_true <- dataset_L$year
+RMSE <- sqrt(mean((year_true - year_hat)^2))
+
+print(RMSE)
+
+```
+%% -----------------------------------------------------------------------
+
+%% -----------------------------------------------------------------------
+
+```{r, echo=FALSE}
+save(dparMid.rf,
+     dparMidRf.cal,
+     dparMidRf.ci,
+     dparMidRf.cv,
+     dparMidRf.cv.cal,
+     dparMidRf.cv.ci,
+     dparMidDeriv.rf,
+     dparMidDerivRf.cal,
+     dparMidDerivRf.ci,
+     dparMidDerivRf.cv,
+     dparMidDerivRf.cv.cal,
+     dparMidDerivRf.cv.ci,
+     file="rfLeath_MID_2024-10-07.RData")
+```
+
